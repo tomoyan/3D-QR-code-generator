@@ -1,0 +1,6 @@
+{
+  "name": "QR Diorama",
+  "description": "A deadpan scannable QR code generator that reveals a miniature 3D architectural city when tilted.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
