@@ -54,6 +54,7 @@ export class CityBuilder {
     theme: ThemePreset,
     variant: number,
     animateHeights = true,
+    resetFromFlat = false,
   ): void {
     this.currentTheme = theme;
     const layout: CityLayout = generateCityLayout(board, theme, variant);
@@ -67,15 +68,16 @@ export class CityBuilder {
       this.rebuildInstancedMeshes(cellCount);
       this.currentHeights = new Float32Array(cellCount);
       this.targetHeights = new Float32Array(cellCount);
-      // On initial build or board size change, start either at target or low baseline
       for (let i = 0; i < cellCount; i++) {
-        this.currentHeights[i] = animateHeights ? 0.25 : layout.heights[i];
+        this.currentHeights[i] = animateHeights ? 0.05 : layout.heights[i];
         this.targetHeights[i] = layout.heights[i];
       }
     } else {
       for (let i = 0; i < cellCount; i++) {
         if (!animateHeights) {
           this.currentHeights[i] = layout.heights[i];
+        } else if (resetFromFlat) {
+          this.currentHeights[i] = 0.05;
         }
         this.targetHeights[i] = layout.heights[i];
       }
@@ -83,8 +85,8 @@ export class CityBuilder {
 
     this.applyColorsAndStaticAttributes(board, theme, layout);
     this.propsManager.rebuild(board, theme, layout.props);
-    this.heightsSettled = false;
-    this.updateColumnMatrices(1, true);
+    this.heightsSettled = !animateHeights;
+    this.updateColumnMatrices(0, !animateHeights);
   }
 
   private rebuildInstancedMeshes(cellCount: number): void {

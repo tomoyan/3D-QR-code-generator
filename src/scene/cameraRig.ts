@@ -14,7 +14,9 @@ export class CameraRig {
   public targetPhi = 0;
   public targetTheta = 0;
   public isDragging = false;
+  public isAutoOrbiting = true;
 
+  private autoOrbitElapsed = 0;
   private boardSpan = 33;
   private dragStartX = 0;
   private dragStartY = 0;
@@ -53,9 +55,38 @@ export class CameraRig {
   }
 
   /**
+   * Starts or restarts the slow multi-angle showcase movement when a QR code is generated.
+   */
+  public startAutoShowcase(resetToFlatFirst = false): void {
+    this.isAutoOrbiting = true;
+    if (resetToFlatFirst) {
+      this.autoOrbitElapsed = 0;
+      this.currentPhi = 0;
+      this.currentTheta = 0;
+      this.targetPhi = 0;
+      this.targetTheta = 0;
+      this.applyCameraTransform();
+    }
+    this.onInteractionCallback?.();
+  }
+
+  /**
+   * Toggles slow auto-orbit showcase animation on/off.
+   */
+  public toggleAutoShowcase(): boolean {
+    this.isAutoOrbiting = !this.isAutoOrbiting;
+    if (this.isAutoOrbiting && this.currentPhi < 0.08) {
+      this.autoOrbitElapsed = 0.4;
+    }
+    this.onInteractionCallback?.();
+    return this.isAutoOrbiting;
+  }
+
+  /**
    * Snap smoothly back to 0° overhead scan view (triggered by 'R' key or reset button).
    */
   public snapToScanView(): void {
+    this.isAutoOrbiting = false;
     this.targetPhi = 0;
     this.targetTheta = 0;
     this.onInteractionCallback?.();
@@ -68,10 +99,13 @@ export class CameraRig {
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       this.isDragging = true;
+      this.isAutoOrbiting = false;
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
-      this.dragStartPhi = this.targetPhi;
-      this.dragStartTheta = this.targetTheta;
+      this.dragStartPhi = this.currentPhi;
+      this.dragStartTheta = this.currentTheta;
+      this.targetPhi = this.currentPhi;
+      this.targetTheta = this.currentTheta;
       this.verticalFlipSign = 0; // Determined on first vertical movement when starting flat
       domElement.setPointerCapture(e.pointerId);
       this.onInteractionCallback?.();
@@ -142,23 +176,40 @@ export class CameraRig {
    * Advance spring/exponential damping each frame. Returns true if still moving.
    */
   public update(dt: number): boolean {
-    const lambda = this.targetPhi === 0 && !this.isDragging ? 14 : 12;
+    if (this.isAutoOrbiting && !this.isDragging) {
+      this.autoOrbitElapsed += dt;
+      // Smoothly ramp in from 0° over the first ~1.2s, then gently wave between 18° and 38°
+      // while slowly rotating 360° around the QR city to showcase different angles
+      const introEnvelope = THREE.MathUtils.smoothstep(this.autoOrbitElapsed, 0.25, 2.4);
+      const wave =
+        0.5 +
+        0.35 * Math.sin(this.autoOrbitElapsed * 0.45 - 0.6) +
+        0.15 * Math.cos(this.autoOrbitElapsed * 0.23);
+      const desiredPhiDeg = 16 + wave * 24; // 16° to 40°
+      this.targetPhi = desiredPhiDeg * DEG2RAD * introEnvelope;
+      this.targetTheta += dt * 0.32 * introEnvelope;
+    }
+
+    const lambda = this.targetPhi === 0 && !this.isDragging ? 14 : this.isAutoOrbiting ? 4.5 : 12;
     const prevPhi = this.currentPhi;
     const prevTheta = this.currentTheta;
 
     this.currentPhi = THREE.MathUtils.damp(this.currentPhi, this.targetPhi, lambda, dt);
     this.currentTheta = THREE.MathUtils.damp(this.currentTheta, this.targetTheta, lambda, dt);
 
-    if (Math.abs(this.currentPhi - this.targetPhi) < 0.0002) {
-      this.currentPhi = this.targetPhi;
-    }
-    if (Math.abs(this.currentTheta - this.targetTheta) < 0.0002) {
-      this.currentTheta = this.targetTheta;
+    if (!this.isAutoOrbiting) {
+      if (Math.abs(this.currentPhi - this.targetPhi) < 0.0002) {
+        this.currentPhi = this.targetPhi;
+      }
+      if (Math.abs(this.currentTheta - this.targetTheta) < 0.0002) {
+        this.currentTheta = this.targetTheta;
+      }
     }
 
     this.applyCameraTransform();
 
     return (
+      this.isAutoOrbiting ||
       this.isDragging ||
       Math.abs(this.currentPhi - this.targetPhi) > 0.0002 ||
       Math.abs(this.currentTheta - this.targetTheta) > 0.0002 ||

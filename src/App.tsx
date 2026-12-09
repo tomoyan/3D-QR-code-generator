@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Dices, RotateCcw } from 'lucide-react';
+import { Check, Dices, Pause, Play, RotateCcw } from 'lucide-react';
 import { generateQRMatrix } from './qr/matrix';
 import { THEME_PRESETS, ThemeId, ThemePreset, getThemeById } from './themes/presets';
 import { CameraRig } from './scene/cameraRig';
@@ -26,15 +26,21 @@ const isSoftwareGl = (() => {
 })();
 
 export default function App() {
-  const [urlInput, setUrlInput] = useState<string>(DEFAULT_URL);
+  const [draftUrl, setDraftUrl] = useState<string>(DEFAULT_URL);
+  const [committedUrl, setCommittedUrl] = useState<string>(DEFAULT_URL);
+  const [generateCount, setGenerateCount] = useState<number>(0);
+  const [notification, setNotification] = useState<string | null>(null);
   const [themeId, setThemeId] = useState<ThemeId>('sunlit-courtyard');
   const [variant, setVariant] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isTilted, setIsTilted] = useState<boolean>(false);
+  const [isAutoOrbiting, setIsAutoOrbiting] = useState<boolean>(true);
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const notifyTimeoutRef = useRef<number | null>(null);
+  const lastGenerateCountRef = useRef<number>(0);
 
   // Refs for bridging React state into the single persistent WebGL instance
   const sceneContextRef = useRef<{
@@ -144,6 +150,7 @@ export default function App() {
 
         setIsDragging(cameraRig.isDragging);
         setIsTilted(cameraRig.currentPhi > 0.015);
+        setIsAutoOrbiting(cameraRig.isAutoOrbiting);
 
         renderer.render(scene, cameraRig.camera);
 
@@ -174,7 +181,7 @@ export default function App() {
     cameraRig.setBoardSize(initialBoard.totalSize);
 
     const cityBuilder = new CityBuilder(initialTheme);
-    cityBuilder.setCityState(initialBoard, initialTheme, 0, false);
+    cityBuilder.setCityState(initialBoard, initialTheme, 0, true, true);
     scene.add(cityBuilder.group);
 
     if (!isSoftwareGl) {
@@ -219,6 +226,7 @@ export default function App() {
     return () => {
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      if (notifyTimeoutRef.current) clearTimeout(notifyTimeoutRef.current);
       window.removeEventListener('keydown', handleKeyDown);
       resizeObserver.disconnect();
       unbindPointer();
@@ -228,20 +236,42 @@ export default function App() {
     };
   }, []);
 
-  // Update QR board and layout whenever URL, theme, or dice variant changes
+  // Update QR board and layout whenever committed URL, theme, dice variant, or Generate click occurs
   useEffect(() => {
     const ctx = sceneContextRef.current;
     if (!ctx) return;
 
+    const isExplicitGenerate = generateCount !== lastGenerateCountRef.current;
+    lastGenerateCountRef.current = generateCount;
+
     const theme = getThemeById(themeId);
-    const board = generateQRMatrix(urlInput);
+    const board = generateQRMatrix(committedUrl);
 
     ctx.roofLightColor.set(theme.roofLight);
     ctx.tiltBgColor.set(theme.tiltBg);
     ctx.cameraRig.setBoardSize(board.totalSize);
-    ctx.cityBuilder.setCityState(board, theme, variant, true);
+    ctx.cityBuilder.setCityState(board, theme, variant, true, isExplicitGenerate);
+    // Reset to flat 0° default state first when Generate is clicked, then slowly animate angles
+    ctx.cameraRig.startAutoShowcase(isExplicitGenerate);
     ctx.requestRender();
-  }, [urlInput, themeId, variant]);
+  }, [committedUrl, themeId, variant, generateCount]);
+
+  const handleGenerate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = draftUrl.trim() || DEFAULT_URL;
+    setDraftUrl(cleaned);
+    setCommittedUrl(cleaned);
+    setGenerateCount((c) => c + 1);
+    inputRef.current?.blur();
+
+    setNotification(`QR code generated for ${cleaned}`);
+    if (notifyTimeoutRef.current) {
+      window.clearTimeout(notifyTimeoutRef.current);
+    }
+    notifyTimeoutRef.current = window.setTimeout(() => {
+      setNotification(null);
+    }, 2800);
+  };
 
   const handleCycleOrToggleTheme = () => {
     setPickerOpen((prev) => !prev);
@@ -260,30 +290,75 @@ export default function App() {
     sceneContextRef.current?.cameraRig.snapToScanView();
   };
 
+  const handleToggleAutoOrbit = () => {
+    sceneContextRef.current?.cameraRig.toggleAutoShowcase();
+  };
+
   return (
     <main
       className="relative flex flex-col items-center justify-center w-screen h-screen overflow-hidden transition-colors duration-300"
       style={{ backgroundColor: activeTheme.roofLight, color: activeTheme.roofDark }}
     >
-      {/* Plain deadpan URL input above the square canvas */}
-      <div className="z-10 w-full max-w-[460px] px-5 pt-6 pb-3 flex items-center gap-2">
+      {/* Plain deadpan URL input + Generate button above the square canvas */}
+      <form
+        onSubmit={handleGenerate}
+        className="z-10 w-full max-w-[520px] px-5 pt-6 pb-2 flex items-center gap-2"
+      >
         <input
           ref={inputRef}
           type="text"
-          value={urlInput}
-          onChange={(e) => setUrlInput(e.target.value)}
+          value={draftUrl}
+          onFocus={() => setDraftUrl('')}
+          onChange={(e) => setDraftUrl(e.target.value)}
           placeholder="https://..."
           spellCheck={false}
           autoCapitalize="off"
           autoComplete="off"
           aria-label="QR Code URL or text"
-          className="w-full px-3.5 py-2 text-sm rounded-md border outline-none transition-colors"
+          className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-md border outline-none transition-colors"
           style={{
             backgroundColor: 'rgba(255, 255, 255, 0.55)',
             borderColor: 'rgba(0, 0, 0, 0.14)',
             color: activeTheme.roofDark,
           }}
         />
+        <button
+          type="submit"
+          className="px-4 py-2 text-sm font-medium rounded-md border flex items-center gap-1.5 transition-opacity hover:opacity-90 active:scale-[0.99] cursor-pointer whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: activeTheme.roofDark,
+            borderColor: activeTheme.roofDark,
+            color: activeTheme.roofLight,
+          }}
+        >
+          {notification ? (
+            <>
+              <Check className="w-4 h-4" />
+              <span>Generated</span>
+            </>
+          ) : (
+            <span>Generate</span>
+          )}
+        </button>
+      </form>
+
+      {/* Notification status line confirming QR generation */}
+      <div className="z-10 h-6 flex items-center justify-center px-4">
+        {notification && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-1.5 text-xs font-mono px-2.5 py-0.5 rounded border transition-opacity"
+            style={{
+              backgroundColor: 'rgba(255, 255, 255, 0.65)',
+              borderColor: 'rgba(0, 0, 0, 0.12)',
+              color: activeTheme.roofDark,
+            }}
+          >
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate max-w-[380px]">{notification}</span>
+          </div>
+        )}
       </div>
 
       {/* Square 3D QR Canvas with grab/grabbing cursor */}
@@ -297,7 +372,7 @@ export default function App() {
         />
       </div>
 
-      {/* Quiet bottom-right corner controls: swatch dot, dice button, and R reset when tilted */}
+      {/* Quiet bottom-right corner controls: R reset when tilted, play/pause motion, swatch dot, and dice button */}
       <div className="fixed bottom-5 right-5 z-20 flex items-center gap-2">
         {isTilted && (
           <button
@@ -315,6 +390,22 @@ export default function App() {
             <span>R</span>
           </button>
         )}
+
+        {/* Quiet toggle for slow multi-angle showcase movement */}
+        <button
+          type="button"
+          onClick={handleToggleAutoOrbit}
+          title={isAutoOrbiting ? 'Pause showcase motion' : 'Play showcase motion'}
+          aria-label={isAutoOrbiting ? 'Pause showcase motion' : 'Play showcase motion'}
+          className="w-8 h-8 rounded-md border flex items-center justify-center transition-opacity opacity-80 hover:opacity-100 cursor-pointer shrink-0"
+          style={{
+            backgroundColor: activeTheme.roofLight,
+            borderColor: 'rgba(0,0,0,0.15)',
+            color: activeTheme.roofDark,
+          }}
+        >
+          {isAutoOrbiting ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+        </button>
 
         {/* Quiet theme swatch picker popover */}
         {pickerOpen && (
